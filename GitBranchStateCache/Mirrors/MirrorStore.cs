@@ -36,6 +36,9 @@ public sealed class MirrorStore(
 	/// <summary>The length of the unique suffix: a GUID written as 32 hexadecimal digits.</summary>
 	private const int StagingSuffixLength = 32;
 
+	/// <summary>Both directory separators, so a path is split the same way on every platform.</summary>
+	private static readonly char[] PathSeparators = ['/', '\\'];
+
 	private const string FetchedMarker = ".refs-fetched-at";
 	private const string UsedMarker = ".last-used";
 
@@ -183,7 +186,7 @@ public sealed class MirrorStore(
 	internal static bool IsInsideMirrorRefs(string path, IEnumerable<string> mirrors) =>
 		mirrors.Any(mirror =>
 			IsInside(path, mirror)
-			&& path[(mirror.Length + 1)..].Split('/', '\\')[0] is "refs" or "logs");
+			&& path[(mirror.Length + 1)..].Split(PathSeparators)[0] is "refs" or "logs");
 
 	/// <summary>
 	/// Reports whether a directory name is one a clone gives its staging directory.

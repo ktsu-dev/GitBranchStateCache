@@ -158,7 +158,10 @@ public class MirrorStoreTests
 		string reflog = fileSystem.Path.Combine(directory!, "logs", "refs", "heads", "mirror.git");
 		fileSystem.Directory.CreateDirectory(reflog);
 
-		CollectionAssert.AreEqual(new[] { directory }, store.Enumerate().ToArray());
+		IReadOnlyList<string> mirrors = store.Enumerate();
+
+		Assert.HasCount(1, mirrors);
+		Assert.AreEqual(directory, mirrors[0]);
 	}
 
 	[TestMethod]
