@@ -145,6 +145,38 @@ public class MirrorStoreTests
 	}
 
 	[TestMethod]
+	public void Enumerate_ABranchNamedLikeAMirror_IsNotListed()
+	{
+		// #140: the branch mirror.git/feature is stored as refs/heads/mirror.git/feature inside the mirror.
+		(MirrorStore store, MockFileSystem fileSystem, _) = Build();
+
+		Assert.IsTrue(store.TryResolve(new MirrorKey("github", "studio/game"), out string? directory));
+		string branch = fileSystem.Path.Combine(directory!, "refs", "heads", "mirror.git");
+		fileSystem.Directory.CreateDirectory(branch);
+		fileSystem.File.WriteAllText(fileSystem.Path.Combine(directory!, "HEAD"), "ref: refs/heads/main");
+		fileSystem.File.WriteAllText(fileSystem.Path.Combine(branch, "feature"), "0123456789abcdef0123456789abcdef01234567");
+		string reflog = fileSystem.Path.Combine(directory!, "logs", "refs", "heads", "mirror.git");
+		fileSystem.Directory.CreateDirectory(reflog);
+
+		CollectionAssert.AreEqual(new[] { directory }, store.Enumerate().ToArray());
+	}
+
+	[TestMethod]
+	public void EnumerateStaging_ABranchNamedLikeStaging_IsNotListed()
+	{
+		// #143: the branch mirror.git.tmp-<guid>/feature is stored under the mirror's refs/heads.
+		(MirrorStore store, MockFileSystem fileSystem, _) = Build();
+
+		Assert.IsTrue(store.TryResolve(new MirrorKey("github", "studio/game"), out string? directory));
+		string branch = fileSystem.Path.Combine(directory!, "refs", "heads", "mirror.git.tmp-0123456789abcdef0123456789abcdef");
+		fileSystem.Directory.CreateDirectory(branch);
+		fileSystem.File.WriteAllText(fileSystem.Path.Combine(directory!, "HEAD"), "ref: refs/heads/main");
+		fileSystem.File.WriteAllText(fileSystem.Path.Combine(branch, "feature"), "0123456789abcdef0123456789abcdef01234567");
+
+		Assert.IsEmpty(store.EnumerateStaging());
+	}
+
+	[TestMethod]
 	public void Enumerate_WhenTheRootIsMissing_IsEmpty()
 	{
 		MockFileSystem fileSystem = new();

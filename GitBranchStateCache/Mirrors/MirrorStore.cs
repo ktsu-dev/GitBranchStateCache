@@ -130,7 +130,8 @@ public sealed class MirrorStore(
 			return [];
 		}
 
-		string[] candidates = fileSystem.Directory.GetDirectories(root, MirrorDirectoryName, WholeTree);
+		string[] found = fileSystem.Directory.GetDirectories(root, MirrorDirectoryName, WholeTree);
+		string[] candidates = [.. found.Where(candidate => !IsInsideMirrorRefs(candidate, found))];
 
 		return [.. candidates.Where(candidate => !IsRepositoryPathSegment(candidate, candidates))];
 	}
@@ -150,10 +151,39 @@ public sealed class MirrorStore(
 			return [];
 		}
 
-		return [.. fileSystem.Directory
+		string[] staging = [.. fileSystem.Directory
 			.GetDirectories(root, StagingPrefix + "*", WholeTree)
 			.Where(candidate => IsStagingName(fileSystem.Path.GetFileName(candidate)))];
+
+		if (staging.Length == 0)
+		{
+			return [];
+		}
+
+		string[] mirrors = fileSystem.Directory.GetDirectories(root, MirrorDirectoryName, WholeTree);
+
+		return [.. staging.Where(candidate => !IsInsideMirrorRefs(candidate, mirrors))];
 	}
+
+	/// <summary>
+	/// Reports whether a path lies among the refs a mirror keeps for its branches and tags.
+	/// </summary>
+	/// <remarks>
+	/// The walks for mirrors and staging directories search the whole tree, mirrors included. A branch
+	/// is stored as a path under the mirror's <c>refs</c> (and <c>logs/refs</c>, where reflogs are
+	/// kept), so a branch named <c>mirror.git/feature</c> or <c>mirror.git.tmp-&lt;guid&gt;/feature</c>
+	/// creates a directory with a mirror's or a staging directory's name inside a live mirror. Taking it
+	/// for one would have the sweep delete those branch refs from the mirror. A repository path, by
+	/// contrast, nests a mirror directly in another mirror's directory, as in
+	/// <c>studio/mirror.git/mirror.git</c>, never under its <c>refs</c> or <c>logs</c>.
+	/// </remarks>
+	/// <param name="path">The candidate directory.</param>
+	/// <param name="mirrors">Every directory named like a mirror under the root.</param>
+	/// <returns><see langword="true"/> when <paramref name="path"/> is under a mirror's refs or logs.</returns>
+	internal static bool IsInsideMirrorRefs(string path, IEnumerable<string> mirrors) =>
+		mirrors.Any(mirror =>
+			IsInside(path, mirror)
+			&& path[(mirror.Length + 1)..].Split('/', '\\')[0] is "refs" or "logs");
 
 	/// <summary>
 	/// Reports whether a directory name is one a clone gives its staging directory.
