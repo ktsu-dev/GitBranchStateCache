@@ -410,6 +410,78 @@ public class MirrorMaintenanceServiceTests
 		Assert.IsTrue(store.Exists(directory));
 	}
 
+	/// <summary>
+	/// Seeds a bare mirror whose upstream has a branch with the given name, stored as a loose ref.
+	/// </summary>
+	private static (string Mirror, string Ref) SeedMirrorWithBranch(MirrorStore store, MockFileSystem fileSystem, string branch, DateTimeOffset at)
+	{
+		string directory = Seed(store, fileSystem, "studio/game.git");
+		fileSystem.File.WriteAllText(fileSystem.Path.Combine(directory, "HEAD"), "ref: refs/heads/main");
+		string reference = fileSystem.Path.Combine([directory, "refs", "heads", .. branch.Split('/')]);
+		fileSystem.Directory.CreateDirectory(fileSystem.Path.GetDirectoryName(reference)!);
+		fileSystem.File.WriteAllText(reference, "0123456789abcdef0123456789abcdef01234567");
+
+		for (string? parent = fileSystem.Path.GetDirectoryName(reference); parent is not null && parent != directory; parent = fileSystem.Path.GetDirectoryName(parent))
+		{
+			fileSystem.Directory.SetCreationTimeUtc(parent, at.UtcDateTime);
+			fileSystem.Directory.SetLastWriteTimeUtc(parent, at.UtcDateTime);
+		}
+
+		return (directory, reference);
+	}
+
+	[TestMethod]
+	public void Sweep_ABranchNamedLikeStaging_KeepsItsRef()
+	{
+		// #143: the staging sweep took refs/heads/mirror.git.tmp-<guid> for a dead clone's staging
+		// directory and deleted the branch from the live mirror about 13 minutes after it arrived.
+		(MirrorMaintenanceService service, MirrorStore store, MockFileSystem fileSystem, FakeTimeProvider time) =
+			Build();
+
+		(string directory, string reference) = SeedMirrorWithBranch(
+			store, fileSystem, "mirror.git.tmp-0123456789abcdef0123456789abcdef/feature", time.GetUtcNow());
+		store.MarkFetched(directory);
+		time.Advance(TimeSpan.FromMinutes(13));
+		store.MarkUsed(directory);
+
+		service.Sweep();
+
+		Assert.IsTrue(fileSystem.File.Exists(reference));
+	}
+
+	[TestMethod]
+	public void Sweep_ABranchNamedLikeAMirror_KeepsItsRef()
+	{
+		// #140: refs/heads/mirror.git was taken for an idle mirror with no markers and reaped.
+		(MirrorMaintenanceService service, MirrorStore store, MockFileSystem fileSystem, FakeTimeProvider time) =
+			Build();
+
+		(string directory, string reference) = SeedMirrorWithBranch(store, fileSystem, "mirror.git/feature", time.GetUtcNow());
+		time.Advance(TimeSpan.FromDays(31));
+		store.MarkUsed(directory);
+
+		service.Sweep();
+
+		Assert.IsTrue(fileSystem.File.Exists(reference));
+	}
+
+	[TestMethod]
+	public void Sweep_AnIdleMirrorWithABranchNamedLikeAMirror_IsReaped()
+	{
+		// #140: the branch's directory counted as a mirror nested inside the real one, so the real
+		// mirror was never reaped, however long it sat idle.
+		(MirrorMaintenanceService service, MirrorStore store, MockFileSystem fileSystem, FakeTimeProvider time) =
+			Build();
+
+		(string directory, _) = SeedMirrorWithBranch(store, fileSystem, "mirror.git/feature", time.GetUtcNow());
+		store.MarkUsed(directory);
+		time.Advance(TimeSpan.FromDays(31));
+
+		service.Sweep();
+
+		Assert.IsFalse(store.Exists(directory));
+	}
+
 	private static readonly string LostAndFound = Path.Combine(Root, "lost+found");
 
 	[TestMethod]
