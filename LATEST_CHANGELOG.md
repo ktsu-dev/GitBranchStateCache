@@ -1,6 +1,7 @@
-## v1.1.5 (patch)
+## v1.1.6-pre.1 (prerelease)
 
-Changes since v1.1.4:
+Changes since v1.1.5:
 
-- Keep branches named like a mirror or staging directory out of the sweep [patch] (#159) (matt-edmondson)
+- Bump the ktsu group with 4 updates (dependabot[bot])
+- Bump Testably.Abstractions.Testing from 8.1.2 to 8.1.3 (dependabot[bot])
 
