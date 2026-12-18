@@ -5,8 +5,8 @@
   },
   "msbuild-sdks": {
     "MSTest.Sdk": "4.5.3",
-    "ktsu.Sdk": "2.31.5",
-    "ktsu.Sdk.Tool": "2.31.5"
+    "ktsu.Sdk": "2.32.0",
+    "ktsu.Sdk.Tool": "2.32.0"
   },
   "test": {
     "runner": "Microsoft.Testing.Platform"
