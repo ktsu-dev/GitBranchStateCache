@@ -252,6 +252,41 @@ public class StateFlowTests
 	}
 
 	[TestMethod]
+	public async Task Post_State_ConcurrentRequestsForADiffThatTimesOut_RunItOnce()
+	{
+		// Every follower of a diff that had just timed out used to run the same diff-tree again, so
+		// ten clients on one heartbeat started ten processes, all of which timed out too (#63).
+		await using ServiceFixture fixture = await ServiceFixture.StartAsync();
+		Seed(fixture.Git);
+		fixture.Git.DiffTimesOut = true;
+		fixture.Git.Before = invocation => invocation.Arguments.Count > 0 && invocation.Arguments[0] == "diff-tree"
+			? Task.Delay(TimeSpan.FromSeconds(1))
+			: Task.CompletedTask;
+
+		HttpResponseMessage[] responses = await Task.WhenAll(
+			Enumerable.Range(0, 10).Select(_ => fixture.Client.SendAsync(StateRequest(Body()))));
+
+		try
+		{
+			Assert.AreEqual(1, fixture.Git.CountOf("diff-tree"));
+
+			foreach (HttpResponseMessage response in responses)
+			{
+				JsonElement body = await ReadAsync(response);
+				Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+				Assert.IsTrue(body.GetProperty("partial").GetBoolean());
+			}
+		}
+		finally
+		{
+			foreach (HttpResponseMessage response in responses)
+			{
+				response.Dispose();
+			}
+		}
+	}
+
+	[TestMethod]
 	public async Task Post_State_MalformedDiffOutput_FailsTheRequestRatherThanOmittingAPath()
 	{
 		// Silently dropping a record means silently failing to warn someone that the asset they are
