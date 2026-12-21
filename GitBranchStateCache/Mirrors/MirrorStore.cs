@@ -134,7 +134,8 @@ public sealed class MirrorStore(
 		}
 
 		string[] found = fileSystem.Directory.GetDirectories(root, MirrorDirectoryName, WholeTree);
-		string[] candidates = [.. found.Where(candidate => !IsInsideMirrorRefs(candidate, found))];
+		string[] repositories = [.. found.Where(IsBareRepository)];
+		string[] candidates = [.. found.Where(candidate => !IsInsideMirrorRefs(candidate, repositories))];
 
 		return [.. candidates.Where(candidate => !IsRepositoryPathSegment(candidate, candidates))];
 	}
@@ -163,9 +164,11 @@ public sealed class MirrorStore(
 			return [];
 		}
 
-		string[] mirrors = fileSystem.Directory.GetDirectories(root, MirrorDirectoryName, WholeTree);
+		string[] repositories = [.. fileSystem.Directory
+			.GetDirectories(root, MirrorDirectoryName, WholeTree)
+			.Where(IsBareRepository)];
 
-		return [.. staging.Where(candidate => !IsInsideMirrorRefs(candidate, mirrors))];
+		return [.. staging.Where(candidate => !IsInsideMirrorRefs(candidate, repositories))];
 	}
 
 	/// <summary>
@@ -177,11 +180,15 @@ public sealed class MirrorStore(
 	/// kept), so a branch named <c>mirror.git/feature</c> or <c>mirror.git.tmp-&lt;guid&gt;/feature</c>
 	/// creates a directory with a mirror's or a staging directory's name inside a live mirror. Taking it
 	/// for one would have the sweep delete those branch refs from the mirror. A repository path, by
-	/// contrast, nests a mirror directly in another mirror's directory, as in
-	/// <c>studio/mirror.git/mirror.git</c>, never under its <c>refs</c> or <c>logs</c>.
+	/// contrast, nests a mirror in a directory that only has a mirror's name, as in
+	/// <c>studio/mirror.git/mirror.git</c> or <c>studio/mirror.git/refs/tools/mirror.git</c>. That
+	/// directory is a path segment and not a bare repository, so it has no <c>HEAD</c>, and only
+	/// directories that do are passed here as <paramref name="mirrors"/>. Counting the segment too
+	/// would hide the live mirror under its <c>refs</c> and list the segment in its place
+	/// (ktsu-dev/GitBranchStateCache#163).
 	/// </remarks>
 	/// <param name="path">The candidate directory.</param>
-	/// <param name="mirrors">Every directory named like a mirror under the root.</param>
+	/// <param name="mirrors">Every directory named like a mirror under the root that is a bare repository.</param>
 	/// <returns><see langword="true"/> when <paramref name="path"/> is under a mirror's refs or logs.</returns>
 	internal static bool IsInsideMirrorRefs(string path, IEnumerable<string> mirrors) =>
 		mirrors.Any(mirror =>
@@ -249,6 +256,15 @@ public sealed class MirrorStore(
 		return segment.All(character =>
 			char.IsAsciiLetterOrDigit(character) || character is '.' or '_' or '-');
 	}
+
+	/// <summary>
+	/// Reports whether a directory is a bare repository: it has the <c>HEAD</c> every repository
+	/// has, which a directory that is only a repository path segment does not.
+	/// </summary>
+	/// <param name="directory">The directory.</param>
+	/// <returns><see langword="true"/> when <paramref name="directory"/> holds a <c>HEAD</c> file.</returns>
+	private bool IsBareRepository(string directory) =>
+		fileSystem.File.Exists(fileSystem.Path.Combine(directory, "HEAD"));
 
 	private bool IsRepositoryPathSegment(string candidate, string[] candidates) =>
 		candidates.Any(other => IsInside(other, candidate))

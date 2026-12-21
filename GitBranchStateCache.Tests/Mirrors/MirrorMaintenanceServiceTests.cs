@@ -482,6 +482,63 @@ public class MirrorMaintenanceServiceTests
 		Assert.IsFalse(store.Exists(directory));
 	}
 
+	/// <summary>
+	/// Seeds the mirror of <c>studio/mirror.git/refs/tools</c>, a repository whose path runs through
+	/// a <c>mirror.git</c> segment followed by <c>refs</c>, as a bare repository, and dates the
+	/// segment directories above it as created at <paramref name="at"/>.
+	/// </summary>
+	private static string SeedMirrorUnderAMirrorGitRefsSegment(MirrorStore store, MockFileSystem fileSystem, DateTimeOffset at)
+	{
+		string directory = Seed(store, fileSystem, "studio/mirror.git/refs/tools");
+		fileSystem.File.WriteAllText(fileSystem.Path.Combine(directory, "HEAD"), "ref: refs/heads/main");
+
+		for (string? parent = fileSystem.Path.GetDirectoryName(directory); parent is not null && parent.Length > Root.Length; parent = fileSystem.Path.GetDirectoryName(parent))
+		{
+			fileSystem.Directory.SetCreationTimeUtc(parent, at.UtcDateTime);
+		}
+
+		return directory;
+	}
+
+	[TestMethod]
+	public void Sweep_ARepositoryPathThroughMirrorGitRefs_IsKeptWhileInUse()
+	{
+		// #163: the studio/mirror.git segment was taken for a mirror holding refs/tools/mirror.git as
+		// a branch ref, so the live mirror was dropped, the segment was listed in its place, and
+		// 30 days after the segment was created it was reaped with the live mirror inside.
+		(MirrorMaintenanceService service, MirrorStore store, MockFileSystem fileSystem, FakeTimeProvider time) =
+			Build(TimeSpan.FromDays(30));
+
+		string directory = SeedMirrorUnderAMirrorGitRefsSegment(store, fileSystem, time.GetUtcNow());
+		time.Advance(TimeSpan.FromDays(40));
+		store.MarkFetched(directory);
+		store.MarkUsed(directory);
+
+		service.Sweep();
+
+		Assert.IsTrue(store.Exists(directory), "The live mirror was deleted by the sweep.");
+		CollectionAssert.AreEqual(new[] { directory }, store.Enumerate().ToArray());
+	}
+
+	[TestMethod]
+	public void Sweep_AStagingDirectoryBesideAMirrorUnderAMirrorGitRefsSegment_IsRemoved()
+	{
+		// #163: a dead clone's staging directory beside that mirror was taken for a branch ref of the
+		// segment, so it was never swept.
+		(MirrorMaintenanceService service, MirrorStore store, MockFileSystem fileSystem, FakeTimeProvider time) =
+			Build();
+
+		string directory = SeedMirrorUnderAMirrorGitRefsSegment(store, fileSystem, time.GetUtcNow());
+		string staging = SeedStaging(store, fileSystem, "studio/mirror.git/refs/tools", time.GetUtcNow());
+		time.Advance(TimeSpan.FromDays(1));
+		store.MarkUsed(directory);
+
+		service.Sweep();
+
+		Assert.IsFalse(fileSystem.Directory.Exists(staging));
+		Assert.IsTrue(store.Exists(directory));
+	}
+
 	private static readonly string LostAndFound = Path.Combine(Root, "lost+found");
 
 	[TestMethod]
