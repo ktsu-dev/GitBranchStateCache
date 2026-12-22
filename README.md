@@ -114,7 +114,15 @@ Each entry in `paths` must be in the form git prints: relative to the repository
 
 A path absent from `paths` is unchanged on every queried branch relative to its merge base. `status` carries git's raw status letter, so a delete (`blob` null) is distinguishable from a modification.
 
-`partial` is true when at least one branch could not be answered for; that branch carries an `error` and is never reported as having nothing changed on it. `refsAsOf` says when the refs behind the answer were last known to match the upstream, so a client can see when a fetch did not succeed.
+`partial` is true when at least one branch could not be answered for; that branch carries an `error` and is never reported as having nothing changed on it. A branch's `error` is one of these fixed codes, never prose or git output, so a client can act on it:
+
+| `error` | Meaning |
+|---------|---------|
+| `no-merge-base` | The branch shares no history with `base` that the mirror holds |
+| `timeout` | The diff exceeded `DiffTimeout`. Retrying later may succeed |
+| `diff-failed` | git could not produce the diff. The reason is logged by the service, not returned |
+
+`refsAsOf` says when the refs behind the answer were last known to match the upstream, so a client can see when a fetch did not succeed.
 
 `409 unknown-base` means the mirror does not hold the commit the client named. The body carries the current branch tips, and the client should fall back to its own local computation for that cycle.
 
