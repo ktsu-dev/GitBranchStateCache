@@ -50,4 +50,10 @@ internal static partial class EndpointLog
 		Level = LogLevel.Warning,
 		Message = "Response for '{Repository}' was truncated at {Limit} paths. The client should name the paths it cares about.")]
 	public static partial void ResponseTruncated(ILogger logger, string repository, int limit);
+
+	[LoggerMessage(
+		EventId = 2007,
+		Level = LogLevel.Warning,
+		Message = "Request for '{Repository}' in upstream '{Upstream}' refused: it is spelled with a character outside ASCII, which this service's case folding could map onto a different repository's name.")]
+	public static partial void NonAsciiRepositoryRefused(ILogger logger, string repository, string upstream);
 }

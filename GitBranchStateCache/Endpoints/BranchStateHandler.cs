@@ -2,6 +2,7 @@
 
 namespace ktsu.GitBranchStateCache.Endpoints;
 
+using System.Text;
 using System.Text.Json;
 using ktsu.GitBranchStateCache.Admission;
 using ktsu.GitBranchStateCache.Configuration;
@@ -467,6 +468,12 @@ internal sealed class BranchStateHandler(
 			return null;
 		}
 
+		if (!IsAscii(route.Upstream) || !IsAscii(route.RepositoryPath))
+		{
+			EndpointLog.NonAsciiRepositoryRefused(logger, route.RepositoryPath, route.Upstream);
+			return null;
+		}
+
 		if (!allowList.IsAllowed(route.Upstream, route.RepositoryPath))
 		{
 			EndpointLog.RepositoryNotAllowed(logger, route.RepositoryPath, route.Upstream);
@@ -483,6 +490,24 @@ internal sealed class BranchStateHandler(
 
 		return new ResolvedRepository(key, directory!, repositoryUrl!, upstreamBase!);
 	}
+
+	/// <summary>
+	/// Reports whether a caller's upstream key or repository path is spelled entirely in ASCII.
+	/// </summary>
+	/// <remarks>
+	/// <see cref="Canonicalize"/> and the allow-list fold more than ASCII case: <c>ToLowerInvariant</c>
+	/// turns U+212A KELVIN SIGN into an ASCII <c>k</c>, and a case-insensitive invariant regex matches the
+	/// two as well. The URL sent to the forge keeps the caller's spelling, so without this check
+	/// <c>studio/bac&#x212A;end.git</c> passes an allow-list entry for <c>studio/backend.git</c>, is keyed
+	/// as that repository's mirror, and is probed and cloned at the other spelling (#128). On a forge that
+	/// treats the two as different repositories, that serves one repository's state to a caller who proved
+	/// access only to the other, and a first request can clone the shared mirror from the wrong one.
+	/// Refusing a non-ASCII spelling outright keeps the fold to the ASCII case differences
+	/// <see cref="Canonicalize"/> exists for.
+	/// </remarks>
+	/// <param name="segment">The upstream key or repository path as the caller spelled it.</param>
+	/// <returns><see langword="true"/> when every character is ASCII.</returns>
+	private static bool IsAscii(string segment) => Ascii.IsValid(segment);
 
 	/// <summary>
 	/// Reduces one half of a <see cref="MirrorKey"/> — the upstream key or the repository path — to the
