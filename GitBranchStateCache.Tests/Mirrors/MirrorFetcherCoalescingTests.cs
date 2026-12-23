@@ -5,6 +5,7 @@ namespace ktsu.GitBranchStateCache.Tests.Mirrors;
 using System.Diagnostics.Metrics;
 using ktsu.GitBranchStateCache.Coalescing;
 using ktsu.GitBranchStateCache.Configuration;
+using ktsu.GitBranchStateCache.Git;
 using ktsu.GitBranchStateCache.Mirrors;
 using ktsu.GitBranchStateCache.Observability;
 using ktsu.GitBranchStateCache.Tests.Fakes;
@@ -96,6 +97,24 @@ public class MirrorFetcherCoalescingTests
 			},
 		};
 
+	private static MirrorFetcher NewFetcher(
+		FakeGitRunner runner,
+		MirrorStore store,
+		MockFileSystem fileSystem,
+		IOptions<GitBranchStateCacheOptions> options,
+		FakeTimeProvider time,
+		FakeHostApplicationLifetime lifetime) =>
+		new(
+			runner,
+			store,
+			fileSystem,
+			new SingleFlight(),
+			new BranchStateMetrics(MeterFactory()),
+			options,
+			time,
+			lifetime,
+			NullLogger<MirrorFetcher>.Instance);
+
 	private static IMeterFactory MeterFactory()
 	{
 		ServiceCollection services = new();
@@ -149,5 +168,60 @@ public class MirrorFetcherCoalescingTests
 		// The fake runner throws once its token is cancelled, which is where GitRunner kills the process.
 		await Assert.ThrowsAsync<OperationCanceledException>(() => leader).ConfigureAwait(false);
 		Assert.AreEqual(0, harness.Runner.CountOf("config"));
+	}
+
+	[TestMethod]
+	public async Task EnsureCurrent_WhenTheMirrorCannotBeRepointedAtTheConfiguredUrl_ReportsStaleWithoutFetchingAsync()
+	{
+		// Fetching origin while it still names the old location would serve that location's refs (#161),
+		// so a failed repoint must stop the fetch rather than fall through to it.
+		MockFileSystem fileSystem = new();
+		fileSystem.Directory.CreateDirectory(Root);
+		FakeTimeProvider time = new(new DateTimeOffset(2026, 8, 19, 9, 47, 0, TimeSpan.Zero));
+		IOptions<GitBranchStateCacheOptions> options = Options.Create(new GitBranchStateCacheOptions
+		{
+			MirrorRoot = Root,
+			RefsTtl = TimeSpan.FromSeconds(30),
+		});
+
+		MirrorStore store = new(fileSystem, options, time);
+		Assert.IsTrue(store.TryResolve(Key, out string? directory));
+
+		FakeGitRunner runner = new()
+		{
+			Before = invocation =>
+			{
+				if (invocation.Arguments[0] == "clone")
+				{
+					fileSystem.Directory.CreateDirectory(fileSystem.Path.Combine(invocation.Arguments[^1], "objects"));
+				}
+
+				return Task.CompletedTask;
+			},
+			Respond = invocation => invocation.Arguments is ["config", "remote.origin.url", _]
+				? new GitResult(255, string.Empty, "error: could not lock config file config", TimedOut: false)
+				: new GitResult(0, string.Empty, string.Empty, TimedOut: false),
+		};
+
+		using FakeHostApplicationLifetime lifetime = new();
+		MirrorFetcher fetcher = NewFetcher(runner, store, fileSystem, options, time, lifetime);
+
+		Task<MirrorFetchResult> Ensure() => fetcher.EnsureCurrentAsync(
+			Key,
+			directory!,
+			new Uri("https://moved.example/studio/game.git"),
+			new Uri("https://moved.example"),
+			authorization: null,
+			TestContext.CancellationTokenSource.Token);
+
+		MirrorFetchResult cloned = await Ensure().ConfigureAwait(false);
+		Assert.AreEqual(MirrorFetchStatus.Current, cloned.Status, cloned.Failure);
+
+		time.Advance(TimeSpan.FromMinutes(1));
+		MirrorFetchResult result = await Ensure().ConfigureAwait(false);
+
+		Assert.AreEqual(MirrorFetchStatus.Stale, result.Status);
+		Assert.Contains("configured URL", result.Failure!);
+		Assert.AreEqual(0, runner.CountOf("fetch"));
 	}
 }
