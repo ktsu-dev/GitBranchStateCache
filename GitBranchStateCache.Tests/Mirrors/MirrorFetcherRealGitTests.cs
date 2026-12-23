@@ -2,6 +2,7 @@
 
 namespace ktsu.GitBranchStateCache.Tests.Mirrors;
 
+using System.Globalization;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.IO.Abstractions;
@@ -144,6 +145,25 @@ public class MirrorFetcherRealGitTests
 		Assert.AreEqual(MirrorFetchStatus.Current, result.Status, result.Failure);
 		Assert.IsTrue(store.Exists(directory));
 		Assert.AreEqual(time.GetUtcNow(), store.RefsFetchedAt(directory));
+
+		BranchRef main = (await BranchesAsync(directory)).Single(branch => branch.Name == "origin/main");
+		Assert.AreEqual(Git(_source, "rev-parse", "HEAD").Trim(), main.Tip);
+	}
+
+	[TestMethod]
+	public async Task EnsureCurrentAsync_AMirrorHoldingOnlyAMarker_IsClonedAgain()
+	{
+		// What an interrupted reap, or a request racing one, used to leave behind: a mirror.git that is
+		// not a repository. Trusted as a mirror, it was fetched into rather than cloned, every request
+		// for the repository failed, and each one refreshed the marker that kept it from being reaped.
+		(MirrorFetcher fetcher, MirrorStore store, FakeTimeProvider time, string directory) = Build();
+		Directory.CreateDirectory(directory);
+		await File.WriteAllTextAsync(Path.Combine(directory, ".last-used"), time.GetUtcNow().ToString("O", CultureInfo.InvariantCulture));
+
+		MirrorFetchResult result = await EnsureAsync(fetcher, directory);
+
+		Assert.AreEqual(MirrorFetchStatus.Current, result.Status, result.Failure);
+		Assert.IsTrue(store.IsUsable(directory));
 
 		BranchRef main = (await BranchesAsync(directory)).Single(branch => branch.Name == "origin/main");
 		Assert.AreEqual(Git(_source, "rev-parse", "HEAD").Trim(), main.Tip);

@@ -79,8 +79,9 @@ public class MirrorStoreTests
 		// Recorded rather than inferred from a modification time. A fetch that finds nothing new
 		// touches nothing, so a perfectly current mirror would otherwise look steadily more stale and
 		// be refetched forever.
-		(MirrorStore store, _, FakeTimeProvider time) = Build();
+		(MirrorStore store, MockFileSystem fileSystem, FakeTimeProvider time) = Build();
 		store.TryResolve(new MirrorKey("github", "studio/game.git"), out string? directory);
+		fileSystem.Directory.CreateDirectory(directory!);
 
 		store.MarkFetched(directory!);
 
@@ -90,8 +91,9 @@ public class MirrorStoreTests
 	[TestMethod]
 	public void MarkUsed_IsRecordedSeparatelyFromFetching()
 	{
-		(MirrorStore store, _, FakeTimeProvider time) = Build();
+		(MirrorStore store, MockFileSystem fileSystem, FakeTimeProvider time) = Build();
 		store.TryResolve(new MirrorKey("github", "studio/game.git"), out string? directory);
+		fileSystem.Directory.CreateDirectory(directory!);
 
 		store.MarkFetched(directory!);
 		time.Advance(TimeSpan.FromHours(2));
@@ -201,5 +203,66 @@ public class MirrorStoreTests
 		store.Delete(directory!);
 
 		Assert.IsFalse(store.Exists(directory!));
+	}
+
+	[TestMethod]
+	public void MarkUsed_OnAMissingMirror_DoesNotCreateIt()
+	{
+		// A request that marked a mirror the reaper was deleting recreated its directory, which the
+		// fetcher then took for a mirror.
+		(MirrorStore store, _, _) = Build();
+		store.TryResolve(new MirrorKey("github", "studio/game.git"), out string? directory);
+
+		store.MarkUsed(directory!);
+		store.MarkFetched(directory!);
+
+		Assert.IsFalse(store.Exists(directory!));
+		Assert.IsNull(store.LastUsedAt(directory!));
+	}
+
+	[TestMethod]
+	public void IsUsable_ADirectoryHoldingOnlyAMarker_IsNot()
+	{
+		(MirrorStore store, MockFileSystem fileSystem, _) = Build();
+		store.TryResolve(new MirrorKey("github", "studio/game.git"), out string? directory);
+		fileSystem.Directory.CreateDirectory(directory!);
+		fileSystem.File.WriteAllText(fileSystem.Path.Combine(directory!, ".last-used"), "2026-08-19T09:47:00Z");
+
+		Assert.IsTrue(store.Exists(directory!));
+		Assert.IsFalse(store.IsUsable(directory!));
+	}
+
+	[TestMethod]
+	public void IsUsable_ABareRepository_Is()
+	{
+		(MirrorStore store, MockFileSystem fileSystem, _) = Build();
+		store.TryResolve(new MirrorKey("github", "studio/game.git"), out string? directory);
+		fileSystem.Directory.CreateDirectory(fileSystem.Path.Combine(directory!, "objects"));
+		fileSystem.File.WriteAllText(fileSystem.Path.Combine(directory!, "HEAD"), "ref: refs/heads/main\n");
+
+		Assert.IsTrue(store.IsUsable(directory!));
+	}
+
+	[TestMethod]
+	public void Delete_Interrupted_LeavesAStagingDirectoryAndNoMirror()
+	{
+		// The mirror is renamed out of the way before anything inside it is deleted, so a delete that is
+		// interrupted leaves a directory the staging sweep removes, never a mirror.git.
+		(MirrorStore store, MockFileSystem fileSystem, _) = Build();
+		store.TryResolve(new MirrorKey("github", "studio/game.git"), out string? directory);
+		fileSystem.Directory.CreateDirectory(fileSystem.Path.Combine(directory!, "objects"));
+		fileSystem.File.WriteAllText(fileSystem.Path.Combine(directory!, "HEAD"), "ref: refs/heads/main\n");
+
+		using IDisposable interrupted = fileSystem.Intercept.Deleting(
+			FileSystemTypes.File,
+			_ => throw new IOException("The pod was stopped part way through the delete."));
+
+		Assert.ThrowsExactly<IOException>(() => store.Delete(directory!));
+
+		Assert.IsFalse(store.Exists(directory!));
+		string[] left = fileSystem.Directory.GetDirectories(fileSystem.Path.GetDirectoryName(directory!)!);
+		Assert.HasCount(1, left);
+		Assert.IsTrue(MirrorStore.IsStagingName(fileSystem.Path.GetFileName(left[0])), left[0]);
+		Assert.HasCount(1, store.EnumerateStaging());
 	}
 }
