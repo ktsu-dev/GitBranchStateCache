@@ -475,9 +475,15 @@ internal sealed class BranchStateHandler(
 
 		MirrorKey key = new(Canonicalize(route.Upstream), WithoutGitSuffix(Canonicalize(route.RepositoryPath)));
 
-		if (!mirrors.TryResolve(key, out string? directory)
-			|| !UpstreamUrl.TryCombine(upstreamBase!, route.RepositoryPath, out Uri? repositoryUrl))
+		if (!mirrors.TryResolve(key, out string? directory))
 		{
+			EndpointLog.MirrorPathRefused(logger, route.RepositoryPath, route.Upstream);
+			return null;
+		}
+
+		if (!UpstreamUrl.TryCombine(upstreamBase!, route.RepositoryPath, out Uri? repositoryUrl))
+		{
+			EndpointLog.UpstreamUrlRefused(logger, route.RepositoryPath, route.Upstream);
 			return null;
 		}
 

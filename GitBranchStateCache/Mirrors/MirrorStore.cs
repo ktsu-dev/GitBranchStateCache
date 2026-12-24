@@ -224,15 +224,17 @@ public sealed class MirrorStore(
 	/// <remarks>
 	/// An allow-list of characters rather than an escape or a substitution. Substituting would map two
 	/// different repositories onto one directory, and escaping would produce names nobody can read on
-	/// the volume; refusing costs nothing, because every repository path a forge actually issues is
-	/// already within this set.
+	/// the volume. Most forges issue repository paths within this set, but not all of them: an Azure
+	/// DevOps project name routinely contains a space. The options validator therefore refuses an
+	/// allow-list entry naming such a segment at startup, and a request refused here is logged, so the
+	/// refusal is never silent.
 	/// <para>
 	/// This is the second line of defence and not the first: the repository allow-list has already
 	/// refused anything not explicitly configured. It exists because a traversal that reaches the
 	/// filesystem is not the place to discover that the first line had a gap.
 	/// </para>
 	/// </remarks>
-	private static bool IsSafeSegment(string segment)
+	internal static bool IsSafeSegment(string segment)
 	{
 		if (segment.Length is 0 or > MaximumSegmentLength)
 		{
@@ -246,9 +248,16 @@ public sealed class MirrorStore(
 			return false;
 		}
 
-		return segment.All(character =>
-			char.IsAsciiLetterOrDigit(character) || character is '.' or '_' or '-');
+		return segment.All(IsSafeSegmentCharacter);
 	}
+
+	/// <summary>
+	/// Reports whether a character may appear in a path segment <see cref="IsSafeSegment"/> accepts.
+	/// </summary>
+	/// <param name="character">The character.</param>
+	/// <returns><see langword="true"/> when it may.</returns>
+	internal static bool IsSafeSegmentCharacter(char character) =>
+		char.IsAsciiLetterOrDigit(character) || character is '.' or '_' or '-';
 
 	private bool IsRepositoryPathSegment(string candidate, string[] candidates) =>
 		candidates.Any(other => IsInside(other, candidate))

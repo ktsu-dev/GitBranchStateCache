@@ -4,6 +4,7 @@ namespace ktsu.GitBranchStateCache.Tests.Integration;
 
 using System.IO.Abstractions;
 using ktsu.GitBranchStateCache.Git;
+using ktsu.GitBranchStateCache.Tests.Fakes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
@@ -11,6 +12,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using Testably.Abstractions.Testing;
 
@@ -60,12 +62,13 @@ internal sealed class ServiceFixture : IAsyncDisposable
 	/// Starts a service.
 	/// </summary>
 	/// <param name="settings">Extra configuration values, overriding the defaults.</param>
+	/// <param name="logMessages">Where to record every message the service logs, when given.</param>
 	/// <returns>The running fixture.</returns>
 	[System.Diagnostics.CodeAnalysis.SuppressMessage(
 		"Maintainability",
 		"CA1506:Avoid excessive class coupling",
 		Justification = "Assembling a host is coupled to the host, routing, configuration and service types by nature. Splitting it up would scatter the wiring these tests exist to exercise.")]
-	public static async Task<ServiceFixture> StartAsync(Dictionary<string, string?>? settings = null)
+	public static async Task<ServiceFixture> StartAsync(Dictionary<string, string?>? settings = null, List<string>? logMessages = null)
 	{
 		MockFileSystem fileSystem = new();
 		fileSystem.Directory.CreateDirectory(MirrorRoot);
@@ -100,6 +103,11 @@ internal sealed class ServiceFixture : IAsyncDisposable
 					services.AddRouting();
 					services.AddSingleton<System.TimeProvider>(time);
 					services.AddGitBranchStateCache(context.Configuration);
+
+					if (logMessages is not null)
+					{
+						services.AddLogging(logging => logging.AddProvider(new ListLoggerProvider(logMessages)));
+					}
 
 					services.RemoveAll<IFileSystem>();
 					services.AddSingleton<IFileSystem>(fileSystem);
