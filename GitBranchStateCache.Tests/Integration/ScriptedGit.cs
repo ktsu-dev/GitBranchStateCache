@@ -104,8 +104,11 @@ internal sealed class ScriptedGit(MockFileSystem fileSystem) : IGitRunner
 	private GitResult Clone(IReadOnlyList<string> arguments)
 	{
 		// The real clone creates the directory it is given, and the fetcher moves it into place only
-		// once it has finished, so the model has to create it too.
-		fileSystem.Directory.CreateDirectory(arguments[^1]);
+		// once it has finished, so the model has to create it too. It holds what makes a bare
+		// repository one, because the fetcher clones again over a directory that lacks it.
+		string target = arguments[^1];
+		fileSystem.Directory.CreateDirectory(fileSystem.Path.Combine(target, "objects"));
+		fileSystem.File.WriteAllText(fileSystem.Path.Combine(target, "HEAD"), "ref: refs/heads/main\n");
 		return Success(string.Empty);
 	}
 

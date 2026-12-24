@@ -85,6 +85,11 @@ public sealed class MirrorStore(
 	public bool Exists(string directory) => fileSystem.Directory.Exists(directory);
 
 	/// <inheritdoc />
+	public bool IsUsable(string directory) =>
+		fileSystem.File.Exists(fileSystem.Path.Combine(directory, "HEAD"))
+		&& fileSystem.Directory.Exists(fileSystem.Path.Combine(directory, "objects"));
+
+	/// <inheritdoc />
 	public DateTimeOffset? RefsFetchedAt(string directory) => ReadMarker(directory, FetchedMarker);
 
 	/// <inheritdoc />
@@ -212,10 +217,26 @@ public sealed class MirrorStore(
 	/// <inheritdoc />
 	public void Delete(string directory)
 	{
-		if (fileSystem.Directory.Exists(directory))
+		if (!fileSystem.Directory.Exists(directory))
 		{
-			fileSystem.Directory.Delete(directory, recursive: true);
+			return;
 		}
+
+		// A rename within one directory is atomic, so the mirror is gone the moment it succeeds. A
+		// recursive delete in place could be stopped part way, by the pod stopping or by a request
+		// writing into the directory, and leave a mirror.git that is no longer a repository.
+		string tombstone = IsStagingName(fileSystem.Path.GetFileName(directory))
+			? directory
+			: fileSystem.Path.Combine(
+				fileSystem.Path.GetDirectoryName(directory) ?? string.Empty,
+				$"{StagingPrefix}{Guid.NewGuid():N}");
+
+		if (tombstone != directory)
+		{
+			fileSystem.Directory.Move(directory, tombstone);
+		}
+
+		fileSystem.Directory.Delete(tombstone, recursive: true);
 	}
 
 	/// <summary>
@@ -289,12 +310,20 @@ public sealed class MirrorStore(
 	/// <remarks>
 	/// A marker that cannot be written costs an extra fetch or an extra day before a reaper notices
 	/// the mirror. Neither is worth failing a request that has otherwise succeeded.
+	/// <para>
+	/// A marker is never the thing that creates a mirror's directory. A request that marked a mirror
+	/// the reaper had just removed would otherwise leave a directory holding nothing but the marker.
+	/// </para>
 	/// </remarks>
 	private void WriteMarker(string directory, string marker)
 	{
+		if (!fileSystem.Directory.Exists(directory))
+		{
+			return;
+		}
+
 		try
 		{
-			fileSystem.Directory.CreateDirectory(directory);
 			fileSystem.File.WriteAllText(
 				fileSystem.Path.Combine(directory, marker),
 				timeProvider.GetUtcNow().ToString("O", CultureInfo.InvariantCulture));

@@ -78,7 +78,7 @@ public sealed class MirrorFetcher(
 		Ensure.NotNull(repositoryUrl);
 
 		GitBranchStateCacheOptions settings = options.Value;
-		bool exists = mirrors.Exists(directory);
+		bool exists = mirrors.IsUsable(directory);
 		DateTimeOffset? fetchedAt = exists ? mirrors.RefsFetchedAt(directory) : null;
 
 		if (exists && fetchedAt is DateTimeOffset current)
@@ -247,7 +247,7 @@ public sealed class MirrorFetcher(
 			return MirrorFetchResult.Current(refreshed);
 		}
 
-		if (!mirrors.Exists(directory))
+		if (!mirrors.IsUsable(directory))
 		{
 			// Nothing on disk and the leader did not manage to create anything. Trying again here
 			// would multiply exactly the load the coalescer exists to prevent.
@@ -454,16 +454,20 @@ public sealed class MirrorFetcher(
 	/// </remarks>
 	private void MoveIntoPlace(string staging, string directory)
 	{
-		if (mirrors.Exists(directory))
+		if (mirrors.IsUsable(directory))
 		{
 			return;
 		}
+
+		// Something that is not a repository is in the way, such as what an interrupted delete left.
+		// It is cloned over rather than trusted, or every request for the repository would fail.
+		mirrors.Delete(directory);
 
 		try
 		{
 			fileSystem.Directory.Move(staging, directory);
 		}
-		catch (IOException) when (mirrors.Exists(directory))
+		catch (IOException) when (mirrors.IsUsable(directory))
 		{
 			// Lost the race to another clone of the same repository.
 		}
