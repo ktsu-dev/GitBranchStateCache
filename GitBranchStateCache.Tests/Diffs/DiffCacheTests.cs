@@ -166,4 +166,88 @@ public class DiffCacheTests
 		Assert.AreEqual(1, source.Calls);
 		Assert.IsTrue(outcomes.All(outcome => outcome.Succeeded));
 	}
+
+	[TestMethod]
+	public async Task GetAsync_ConcurrentMissesForADiffThatTimesOut_ComputeOnceAndAllReportTheTimeout()
+	{
+		// A diff that has just run past the budget will run past it again. Followers used to recompute
+		// it each, so N clients started N more diffs that all timed out, after twice the budget (#63).
+		using SemaphoreSlim release = new(0);
+		CountingSource source = new()
+		{
+			Before = () => release.WaitAsync(),
+			Respond = (_, _) => DiffOutcome.Timeout(),
+		};
+		DiffCache cache = Build(source);
+		DiffKey key = new(Repository, MergeBase, Tip);
+
+		Task<DiffOutcome>[] concurrent =
+		[
+			.. Enumerable.Range(0, 10).Select(_ => cache.GetAsync(key, "/mirror", CancellationToken.None))
+		];
+
+		release.Release(10);
+		DiffOutcome[] outcomes = await Task.WhenAll(concurrent);
+
+		Assert.AreEqual(1, source.Calls);
+		Assert.IsTrue(outcomes.All(outcome => outcome.TimedOut));
+	}
+
+	[TestMethod]
+	public async Task GetAsync_ALeaderThatFailsOtherThanByTimingOut_LetsFollowersCompute()
+	{
+		using SemaphoreSlim release = new(0);
+		int calls = 0;
+		CountingSource source = new()
+		{
+			Before = () => release.WaitAsync(),
+			Respond = (_, _) => Interlocked.Increment(ref calls) == 1
+				? DiffOutcome.Failed("upstream was busy")
+				: DiffOutcome.Success([new DiffEntry("a.uasset", "1234", 'M')]),
+		};
+		DiffCache cache = Build(source);
+		DiffKey key = new(Repository, MergeBase, Tip);
+
+		Task<DiffOutcome> leader = cache.GetAsync(key, "/mirror", CancellationToken.None);
+		Task<DiffOutcome> follower = cache.GetAsync(key, "/mirror", CancellationToken.None);
+
+		release.Release(2);
+
+		Assert.IsFalse((await leader).Succeeded);
+		Assert.IsTrue((await follower).Succeeded);
+		Assert.AreEqual(2, source.Calls);
+	}
+
+	[TestMethod]
+	public async Task GetAsync_AnAbandonedLeader_LetsFollowersCompute()
+	{
+		// A leader cancelled by its client's disconnect never had an outcome, so nothing has been
+		// learned about the diff and a follower still computes it.
+		using SemaphoreSlim release = new(0);
+		int started = 0;
+		CountingSource source = new()
+		{
+			Before = async () =>
+			{
+				bool first = Interlocked.Increment(ref started) == 1;
+				await release.WaitAsync().ConfigureAwait(false);
+
+				if (first)
+				{
+					throw new OperationCanceledException();
+				}
+			},
+		};
+		DiffCache cache = Build(source);
+		DiffKey key = new(Repository, MergeBase, Tip);
+
+		Task<DiffOutcome> leader = cache.GetAsync(key, "/mirror", CancellationToken.None);
+		Task<DiffOutcome> follower = cache.GetAsync(key, "/mirror", CancellationToken.None);
+
+		release.Release(2);
+
+		await Assert.ThrowsExactlyAsync<OperationCanceledException>(() => leader);
+		Assert.IsTrue((await follower).Succeeded);
+		Assert.AreEqual(2, source.Calls);
+	}
 }
