@@ -194,6 +194,7 @@ public class MirrorFetcherCoalescingTests
 				if (invocation.Arguments[0] == "clone")
 				{
 					fileSystem.Directory.CreateDirectory(fileSystem.Path.Combine(invocation.Arguments[^1], "objects"));
+					return fileSystem.File.WriteAllTextAsync(fileSystem.Path.Combine(invocation.Arguments[^1], "HEAD"), "ref: refs/heads/main\n", TestContext.CancellationTokenSource.Token);
 				}
 
 				return Task.CompletedTask;
