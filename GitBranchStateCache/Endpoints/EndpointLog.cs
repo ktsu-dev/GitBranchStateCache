@@ -62,4 +62,10 @@ internal static partial class EndpointLog
 		Level = LogLevel.Warning,
 		Message = "Request for '{Repository}' in upstream '{Upstream}' refused: its path could not be combined with the upstream's base URL.")]
 	public static partial void UpstreamUrlRefused(ILogger logger, string repository, string upstream);
+
+	[LoggerMessage(
+		EventId = 2009,
+		Level = LogLevel.Warning,
+		Message = "Request for '{Repository}' in upstream '{Upstream}' refused: it is spelled with a character outside ASCII, which this service's case folding could map onto a different repository's name.")]
+	public static partial void NonAsciiRepositoryRefused(ILogger logger, string repository, string upstream);
 }
