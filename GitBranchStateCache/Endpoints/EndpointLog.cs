@@ -54,6 +54,18 @@ internal static partial class EndpointLog
 	[LoggerMessage(
 		EventId = 2007,
 		Level = LogLevel.Warning,
+		Message = "Request for '{Repository}' in upstream '{Upstream}' refused: the allow-list admits it, but its path cannot be laid out as a mirror directory. A path segment may contain only ASCII letters, digits, '.', '_' and '-', and may not start with '.' or '-'.")]
+	public static partial void MirrorPathRefused(ILogger logger, string repository, string upstream);
+
+	[LoggerMessage(
+		EventId = 2008,
+		Level = LogLevel.Warning,
+		Message = "Request for '{Repository}' in upstream '{Upstream}' refused: its path could not be combined with the upstream's base URL.")]
+	public static partial void UpstreamUrlRefused(ILogger logger, string repository, string upstream);
+
+	[LoggerMessage(
+		EventId = 2009,
+		Level = LogLevel.Warning,
 		Message = "Request for '{Repository}' in upstream '{Upstream}' refused: it is spelled with a character outside ASCII, which this service's case folding could map onto a different repository's name.")]
 	public static partial void NonAsciiRepositoryRefused(ILogger logger, string repository, string upstream);
 }

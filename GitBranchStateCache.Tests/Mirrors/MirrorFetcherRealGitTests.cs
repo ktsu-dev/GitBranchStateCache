@@ -2,6 +2,7 @@
 
 namespace ktsu.GitBranchStateCache.Tests.Mirrors;
 
+using System.Globalization;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.IO.Abstractions;
@@ -109,6 +110,9 @@ public class MirrorFetcherRealGitTests
 	}
 
 	private Task<MirrorFetchResult> EnsureAsync(MirrorFetcher fetcher, string directory) =>
+		EnsureAsync(fetcher, directory, new Uri(_source));
+
+	private static Task<MirrorFetchResult> EnsureAsync(MirrorFetcher fetcher, string directory, Uri repositoryUrl) =>
 		fetcher.EnsureCurrentAsync(
 			new MirrorKey("github", "studio/game.git"),
 			directory,
@@ -120,7 +124,7 @@ public class MirrorFetcherRealGitTests
 			// which holds for a drive-letter path and not for a POSIX one: the result gains a
 			// fourth slash and the first segment is then parsed as the URI's authority, so git
 			// is handed a path with its leading directory missing.
-			new Uri(_source),
+			repositoryUrl,
 			UpstreamBase,
 			authorization: null,
 			CancellationToken.None);
@@ -144,6 +148,25 @@ public class MirrorFetcherRealGitTests
 		Assert.AreEqual(MirrorFetchStatus.Current, result.Status, result.Failure);
 		Assert.IsTrue(store.Exists(directory));
 		Assert.AreEqual(time.GetUtcNow(), store.RefsFetchedAt(directory));
+
+		BranchRef main = (await BranchesAsync(directory)).Single(branch => branch.Name == "origin/main");
+		Assert.AreEqual(Git(_source, "rev-parse", "HEAD").Trim(), main.Tip);
+	}
+
+	[TestMethod]
+	public async Task EnsureCurrentAsync_AMirrorHoldingOnlyAMarker_IsClonedAgain()
+	{
+		// What an interrupted reap, or a request racing one, used to leave behind: a mirror.git that is
+		// not a repository. Trusted as a mirror, it was fetched into rather than cloned, every request
+		// for the repository failed, and each one refreshed the marker that kept it from being reaped.
+		(MirrorFetcher fetcher, MirrorStore store, FakeTimeProvider time, string directory) = Build();
+		Directory.CreateDirectory(directory);
+		await File.WriteAllTextAsync(Path.Combine(directory, ".last-used"), time.GetUtcNow().ToString("O", CultureInfo.InvariantCulture));
+
+		MirrorFetchResult result = await EnsureAsync(fetcher, directory);
+
+		Assert.AreEqual(MirrorFetchStatus.Current, result.Status, result.Failure);
+		Assert.IsTrue(store.IsUsable(directory));
 
 		BranchRef main = (await BranchesAsync(directory)).Single(branch => branch.Name == "origin/main");
 		Assert.AreEqual(Git(_source, "rev-parse", "HEAD").Trim(), main.Tip);
@@ -198,6 +221,46 @@ public class MirrorFetcherRealGitTests
 
 		BranchRef main = (await BranchesAsync(directory)).Single(branch => branch.Name == "origin/main");
 		Assert.AreEqual(moved, main.Tip);
+	}
+
+	[TestMethod]
+	public async Task EnsureCurrentAsync_AfterTheUpstreamUrlChanges_FetchesFromTheNewLocation()
+	{
+		// A mirror remembers the URL it was cloned from. Fetching from that remembered URL after an
+		// upstream's BaseUrl moves kept serving the old location's refs, reported as Current (#161).
+		(MirrorFetcher fetcher, _, FakeTimeProvider time, string directory) = Build();
+
+		await EnsureAsync(fetcher, directory);
+		string moved = Path.Combine(_root, "moved");
+		Git(_root, "clone", "--quiet", _source, moved);
+		Git(moved, "-c", "user.email=tests@ktsu.dev", "-c", "user.name=tests", "commit", "--quiet", "--allow-empty", "-m", "only at the new location");
+		string movedTip = Git(moved, "rev-parse", "HEAD").Trim();
+
+		time.Advance(TimeSpan.FromMinutes(1));
+		MirrorFetchResult result = await EnsureAsync(fetcher, directory, new Uri(moved));
+
+		Assert.AreEqual(MirrorFetchStatus.Current, result.Status, result.Failure);
+		BranchRef main = (await BranchesAsync(directory)).Single(branch => branch.Name == "origin/main");
+		Assert.AreEqual(movedTip, main.Tip);
+		Assert.AreEqual(new Uri(moved).AbsoluteUri, Git(directory, "config", "--get", "remote.origin.url").Trim());
+	}
+
+	[TestMethod]
+	public async Task EnsureCurrentAsync_WhenTheNewUpstreamUrlCannotBeFetched_ReportsStaleRatherThanTheOldLocation()
+	{
+		// The old location is still readable, so fetching from the remembered URL succeeded and the
+		// mirror called refs from a repository it is no longer configured for Current.
+		(MirrorFetcher fetcher, _, FakeTimeProvider time, string directory) = Build();
+
+		await EnsureAsync(fetcher, directory);
+		Commit("Content/Maps/Foo.umap", "two", "second");
+
+		time.Advance(TimeSpan.FromMinutes(1));
+		MirrorFetchResult result = await EnsureAsync(fetcher, directory, new Uri(_source + "-moved-and-missing"));
+
+		Assert.AreEqual(MirrorFetchStatus.Stale, result.Status);
+		BranchRef main = (await BranchesAsync(directory)).Single(branch => branch.Name == "origin/main");
+		Assert.AreNotEqual(Git(_source, "rev-parse", "HEAD").Trim(), main.Tip);
 	}
 
 	[TestMethod]

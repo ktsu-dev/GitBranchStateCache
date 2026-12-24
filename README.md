@@ -70,7 +70,7 @@ gitbranchstatecache --upstream github=https://github.com --allow github=studio/g
                     --upstream ado=https://dev.azure.com/myorg --allow ado=myproject/_git/game
 ```
 
-`--allow` is required at least once per upstream and is also repeatable. For an upstream it names, the flags replace whatever list configuration gives that upstream, rather than adding to it; upstreams no flag names keep their configured list. Configuration sources replace a list the same way: when an `appsettings.json` in the working directory and the `--config` file both give an upstream `Repositories`, the `--config` file's list is used whole, and none of the `appsettings.json` entries are added to it. Unlike `ktsu.GitLfsCache`, there is no pattern meaning every repository: every pattern must name at least one literal path segment. One request for a repository not on the list would clone a permanent mirror of it onto a shared volume, sized by the repository rather than by the request, that nothing ever evicts.
+`--allow` is required at least once per upstream and is also repeatable. For an upstream it names, the flags replace whatever list configuration gives that upstream, rather than adding to it; upstreams no flag names keep their configured list. Configuration sources replace a list the same way: when an `appsettings.json` in the working directory and the `--config` file both give an upstream `Repositories`, the `--config` file's list is used whole, and none of the `appsettings.json` entries are added to it. Unlike `ktsu.GitLfsCache`, there is no pattern meaning every repository: every pattern must name at least one literal path segment. Each repository is mirrored under a directory named after its path, so an upstream name and every path segment a pattern can match may contain only ASCII letters, digits, `.`, `_` and `-`, and may not start with `.` or `-`. An Azure DevOps project whose name contains a space cannot be mirrored yet, and a pattern naming one is refused at startup rather than accepted and then answered 404. One request for a repository not on the list would clone a permanent mirror of it onto a shared volume, sized by the repository rather than by the request, that nothing ever evicts.
 
 Patterns match case insensitively, because forge repository names are, and a pattern that fails only because someone typed `Studio` is a support ticket rather than a control. An allowed repository path is then reduced to lower case before anything is derived from it, so clients that disagree about casing still share one mirror, one fetch and one cached diff, and the volume holds one directory per repository whatever casing was used to ask for it. What is sent to the forge keeps the caller's spelling. That folding is meant for ASCII case only, so an upstream key or repository path containing any non-ASCII character is refused with a 404 before the allow-list is consulted. Lowercasing would otherwise turn a look-alike such as U+212A KELVIN SIGN into an allowed ASCII name while the forge is asked about the other spelling.
 
@@ -114,7 +114,15 @@ Each entry in `paths` must be in the form git prints: relative to the repository
 
 A path absent from `paths` is unchanged on every queried branch relative to its merge base. `status` carries git's raw status letter, so a delete (`blob` null) is distinguishable from a modification.
 
-`partial` is true when at least one branch could not be answered for; that branch carries an `error` and is never reported as having nothing changed on it. `refsAsOf` says when the refs behind the answer were last known to match the upstream, so a client can see when a fetch did not succeed.
+`partial` is true when at least one branch could not be answered for; that branch carries an `error` and is never reported as having nothing changed on it. A branch's `error` is one of these fixed codes, never prose or git output, so a client can act on it:
+
+| `error` | Meaning |
+|---------|---------|
+| `no-merge-base` | The branch shares no history with `base` that the mirror holds |
+| `timeout` | The diff exceeded `DiffTimeout`. Retrying later may succeed |
+| `diff-failed` | git could not produce the diff. The reason is logged by the service, not returned |
+
+`refsAsOf` says when the refs behind the answer were last known to match the upstream, so a client can see when a fetch did not succeed.
 
 `409 unknown-base` means the mirror does not hold the commit the client named. The body carries the current branch tips, and the client should fall back to its own local computation for that cycle.
 
@@ -162,7 +170,7 @@ Resolves wildcard patterns against the mirror's refs and returns names with tip 
 }
 ```
 
-Startup validation refuses to run with no upstreams, an upstream with an empty or missing `Repositories` list, a pattern naming no literal segment, an unwritable mirror root, a `RefsTtl` above `AdmissionTtl`, or a non-positive timeout, and reports every problem at once.
+Startup validation refuses to run with no upstreams, an upstream with an empty or missing `Repositories` list, a pattern naming no literal segment, an upstream name or pattern segment that cannot be laid out as a mirror directory, an unwritable mirror root, a `RefsTtl` above `AdmissionTtl`, or a non-positive timeout, and reports every problem at once.
 
 Refs younger than `RefsTtl` are answered from as they are. Past it, and for up to `RefsServeStaleFor` more, a request is still answered from the refs on disk while one fetch runs in the background, so editors on a heartbeat do not take turns waiting on the forge. That window is capped where `RefsTtl` plus it would pass `AdmissionTtl`, and refs older than that are fetched before answering. Set `RefsServeStaleFor` to zero to make every request past `RefsTtl` wait on its fetch. Every response carries `refsAsOf`, so a client can always see how old an answer is.
 
@@ -174,7 +182,7 @@ A request may name up to `MaxPathsPerRequest` paths and up to `MaxBranchPatterns
 
 Deploy **adjacent to the forge, not on-premises**. Its cost is round trips and its clients are worst served on residential links, which is the opposite placement from an object cache. `deploy/k8s` is a kustomize base: a StatefulSet with a read-write-once volume, a service, an ingress and a configmap. Start at one replica; each replica holds its own mirrors and diff cache, so replicas multiply fetch traffic and disk without improving the hit rate.
 
-The volume is sized by the allow-list rather than by traffic, which is what makes it possible to provision in advance. Mirrors that go unqueried for longer than `MirrorIdleMaxAge` are deleted, because a deleted mirror costs one clone if it is asked for again, which is the cheapest possible way to be wrong. The same sweep removes the partial clone a killed process leaves behind (`mirror.git.tmp-*`), once it is older than `FetchTimeout` plus `ProbeTimeout` plus ten minutes and so cannot belong to a clone still running.
+The volume is sized by the allow-list rather than by traffic, which is what makes it possible to provision in advance. Mirrors that go unqueried for longer than `MirrorIdleMaxAge` are deleted, because a deleted mirror costs one clone if it is asked for again, which is the cheapest possible way to be wrong. The same sweep removes the partial clone a killed process leaves behind (`mirror.git.tmp-*`), once it is older than `FetchTimeout` plus `ProbeTimeout` plus ten minutes and so cannot belong to a clone still running. A mirror is deleted by first renaming it to such a name, so a delete that is interrupted leaves something this sweep removes, never a `mirror.git` that is not a repository. A `mirror.git` that lacks a bare repository's `HEAD` or `objects` is cloned again rather than fetched into.
 
 ## Instrumentation
 

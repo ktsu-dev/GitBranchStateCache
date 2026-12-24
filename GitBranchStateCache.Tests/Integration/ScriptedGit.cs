@@ -47,6 +47,9 @@ internal sealed class ScriptedGit(MockFileSystem fileSystem) : IGitRunner
 	/// <summary>Gets or sets whether a diff times out rather than answering.</summary>
 	public bool DiffTimesOut { get; set; }
 
+	/// <summary>Gets or sets whether a diff fails, other than by timing out.</summary>
+	public bool DiffFails { get; set; }
+
 	/// <summary>Gets or sets whether writing a commit-graph fails.</summary>
 	public bool CommitGraphFails { get; set; }
 
@@ -101,8 +104,11 @@ internal sealed class ScriptedGit(MockFileSystem fileSystem) : IGitRunner
 	private GitResult Clone(IReadOnlyList<string> arguments)
 	{
 		// The real clone creates the directory it is given, and the fetcher moves it into place only
-		// once it has finished, so the model has to create it too.
-		fileSystem.Directory.CreateDirectory(arguments[^1]);
+		// once it has finished, so the model has to create it too. It holds what makes a bare
+		// repository one, because the fetcher clones again over a directory that lacks it.
+		string target = arguments[^1];
+		fileSystem.Directory.CreateDirectory(fileSystem.Path.Combine(target, "objects"));
+		fileSystem.File.WriteAllText(fileSystem.Path.Combine(target, "HEAD"), "ref: refs/heads/main\n");
 		return Success(string.Empty);
 	}
 
@@ -141,6 +147,11 @@ internal sealed class ScriptedGit(MockFileSystem fileSystem) : IGitRunner
 		if (DiffTimesOut)
 		{
 			return new GitResult(-1, string.Empty, "timed out", TimedOut: true);
+		}
+
+		if (DiffFails)
+		{
+			return new GitResult(128, string.Empty, $"fatal: bad object {arguments[^1]} in /srv/mirrors/github/studio/game/mirror.git", TimedOut: false);
 		}
 
 		string key = $"{arguments[^2]} {arguments[^1]}";

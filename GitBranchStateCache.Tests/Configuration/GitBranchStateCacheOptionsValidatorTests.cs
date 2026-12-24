@@ -63,6 +63,55 @@ public class GitBranchStateCacheOptionsValidatorTests
 	}
 
 	[TestMethod]
+	[DataRow("My Project/_git/game")]
+	[DataRow("myorg/My Project/_git/*")]
+	[DataRow("studio/re:po")]
+	[DataRow("studio/.hidden")]
+	[DataRow("studio/-dashed")]
+	[DataRow("studio/My *")]
+	public void Validate_RepositoryPatternNamingASegmentNoMirrorCanHave_FailsNamingTheSegment(string pattern)
+	{
+		// The mirror store refuses these segments, so a configuration allowing them started cleanly and
+		// then answered every request for the repository 404 (#62).
+		GitBranchStateCacheOptions options = Valid();
+		options.Upstreams["github"].Repositories[0] = pattern;
+
+		ValidateOptionsResult result = Validate(options);
+
+		Assert.IsTrue(result.Failed);
+		Assert.Contains("Repositories[0]", result.FailureMessage);
+		Assert.Contains("cannot lay out as a mirror directory", result.FailureMessage);
+	}
+
+	[TestMethod]
+	[DataRow("studio/*")]
+	[DataRow("studio/**")]
+	[DataRow("team/*-svc-*")]
+	[DataRow("myorg/Project_1/_git/game.git")]
+	public void Validate_RepositoryPatternEveryMatchOfWhichCanBeMirrored_Succeeds(string pattern)
+	{
+		GitBranchStateCacheOptions options = Valid();
+		options.Upstreams["github"].Repositories[0] = pattern;
+
+		Assert.IsTrue(Validate(options).Succeeded);
+	}
+
+	[TestMethod]
+	[DataRow("my upstream")]
+	[DataRow(".hidden")]
+	public void Validate_UpstreamKeyNoMirrorCanBeLaidOutUnder_Fails(string key)
+	{
+		GitBranchStateCacheOptions options = Valid();
+		options.Upstreams[key] = options.Upstreams["github"];
+		options.Upstreams.Remove("github");
+
+		ValidateOptionsResult result = Validate(options);
+
+		Assert.IsTrue(result.Failed);
+		Assert.Contains($"Upstreams:{key} is not a usable upstream key", result.FailureMessage);
+	}
+
+	[TestMethod]
 	public void Validate_RelativeUpstreamUrl_Fails()
 	{
 		GitBranchStateCacheOptions options = Valid();

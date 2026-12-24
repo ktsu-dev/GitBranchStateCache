@@ -29,6 +29,16 @@ public interface IMirrorStore
 	/// <returns><see langword="true"/> when it exists.</returns>
 	public bool Exists(string directory);
 
+	/// <summary>Reports whether a mirror is a repository that can be fetched into and read.</summary>
+	/// <remarks>
+	/// A directory can exist without being a mirror: what an interrupted delete leaves behind, or a
+	/// directory something other than a clone created. Only a usable mirror is fetched into; anything
+	/// else is cloned again.
+	/// </remarks>
+	/// <param name="directory">The mirror directory.</param>
+	/// <returns><see langword="true"/> when it holds a bare repository's <c>HEAD</c> and <c>objects</c>.</returns>
+	public bool IsUsable(string directory);
+
 	/// <summary>
 	/// Reports when this mirror's refs were last known to match the upstream.
 	/// </summary>
@@ -69,6 +79,11 @@ public interface IMirrorStore
 	public IReadOnlyList<string> EnumerateStaging();
 
 	/// <summary>Removes a mirror and everything under it.</summary>
+	/// <remarks>
+	/// The mirror is first renamed to a staging name, so a delete that is interrupted or fails part way
+	/// leaves a directory the staging sweep removes later, never a <c>mirror.git</c> that is not a
+	/// repository.
+	/// </remarks>
 	/// <param name="directory">The mirror directory.</param>
 	public void Delete(string directory);
 }
