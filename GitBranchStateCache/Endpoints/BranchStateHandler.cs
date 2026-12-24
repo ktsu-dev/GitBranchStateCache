@@ -260,7 +260,10 @@ internal sealed class BranchStateHandler(
 			if (!diff.Succeeded)
 			{
 				partial = true;
-				answered.Add(new BranchState(branch.Name, branch.Tip, mergeBase, diff.Failure));
+				// A fixed code, never the failure text: a client decides "retry later" against "something
+				// is broken" by comparing it, and git's stderr names mirror paths and changes with the git
+				// version. The text goes to the log instead (#126).
+				answered.Add(new BranchState(branch.Name, branch.Tip, mergeBase, diff.TimedOut ? "timeout" : "diff-failed"));
 				EndpointLog.BranchFailed(logger, branch.Name, repository.Key.RepositoryPath, diff.Failure!);
 				continue;
 			}

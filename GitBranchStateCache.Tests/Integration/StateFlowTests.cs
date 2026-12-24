@@ -248,7 +248,29 @@ public class StateFlowTests
 		Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
 		Assert.IsTrue(body.GetProperty("partial").GetBoolean());
 		Assert.IsTrue(body.GetProperty("branches").EnumerateArray()
-			.All(branch => branch.GetProperty("error").ValueKind != JsonValueKind.Null));
+			.All(branch => branch.GetProperty("error").GetString() == "timeout"));
+	}
+
+	[TestMethod]
+	public async Task Post_State_WhenADiffFailsOtherwise_ReportsAFixedCodeRatherThanGitsError()
+	{
+		// A client tells "retry later" from "something is broken" by the code, so a failure that is not
+		// a timeout needs a code of its own, and git's stderr, which names the mirror's path on the
+		// service's volume, must not reach the response at all.
+		await using ServiceFixture fixture = await ServiceFixture.StartAsync();
+		Seed(fixture.Git);
+		fixture.Git.DiffFails = true;
+
+		using HttpResponseMessage response = await fixture.Client.SendAsync(StateRequest(Body()));
+		string text = await response.Content.ReadAsStringAsync();
+		using JsonDocument document = JsonDocument.Parse(text);
+		JsonElement body = document.RootElement;
+
+		Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+		Assert.IsTrue(body.GetProperty("partial").GetBoolean());
+		Assert.AreEqual("diff-failed", body.GetProperty("branches")[0].GetProperty("error").GetString());
+		Assert.DoesNotContain("mirror.git", text);
+		Assert.DoesNotContain("fatal", text);
 	}
 
 	[TestMethod]

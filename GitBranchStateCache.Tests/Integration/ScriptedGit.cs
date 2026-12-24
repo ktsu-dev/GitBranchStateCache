@@ -47,6 +47,9 @@ internal sealed class ScriptedGit(MockFileSystem fileSystem) : IGitRunner
 	/// <summary>Gets or sets whether a diff times out rather than answering.</summary>
 	public bool DiffTimesOut { get; set; }
 
+	/// <summary>Gets or sets whether a diff fails, other than by timing out.</summary>
+	public bool DiffFails { get; set; }
+
 	/// <summary>Gets or sets whether writing a commit-graph fails.</summary>
 	public bool CommitGraphFails { get; set; }
 
@@ -141,6 +144,11 @@ internal sealed class ScriptedGit(MockFileSystem fileSystem) : IGitRunner
 		if (DiffTimesOut)
 		{
 			return new GitResult(-1, string.Empty, "timed out", TimedOut: true);
+		}
+
+		if (DiffFails)
+		{
+			return new GitResult(128, string.Empty, $"fatal: bad object {arguments[^1]} in /srv/mirrors/github/studio/game/mirror.git", TimedOut: false);
 		}
 
 		string key = $"{arguments[^2]} {arguments[^1]}";
