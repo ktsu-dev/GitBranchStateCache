@@ -200,7 +200,7 @@ public sealed class MirrorFetcher(
 			try
 			{
 				result = exists
-					? await FetchAsync(key, directory, upstreamBase, authorization, fetchedAt, stopping)
+					? await FetchAsync(key, directory, repositoryUrl, upstreamBase, authorization, fetchedAt, stopping)
 						.ConfigureAwait(false)
 					: await CloneAsync(key, directory, repositoryUrl, upstreamBase, authorization, stopping)
 						.ConfigureAwait(false);
@@ -330,6 +330,7 @@ public sealed class MirrorFetcher(
 	private async Task<MirrorFetchResult> FetchAsync(
 		MirrorKey key,
 		string directory,
+		Uri repositoryUrl,
 		Uri upstreamBase,
 		string? authorization,
 		DateTimeOffset? fetchedAt,
@@ -342,6 +343,14 @@ public sealed class MirrorFetcher(
 		// the pre-fetch markers, judge the mirror idle, and recursively delete the directory this fetch
 		// has open as its working directory.
 		mirrors.MarkUsed(directory);
+
+		string? retargetFailure = await PointOriginAtAsync(directory, repositoryUrl, cancellationToken).ConfigureAwait(false);
+		if (retargetFailure is not null)
+		{
+			metrics.RecordFetchFailure(key.Upstream);
+			MirrorLog.FetchFailed(logger, key.RepositoryPath, key.Upstream, retargetFailure);
+			return MirrorFetchResult.Stale(fetchedAt, $"The fetch did not succeed: {retargetFailure}");
+		}
 
 		GitResult fetch = await runner.RunAsync(
 			new GitInvocation
@@ -365,6 +374,48 @@ public sealed class MirrorFetcher(
 
 		mirrors.MarkFetched(directory);
 		return MirrorFetchResult.Current(mirrors.RefsFetchedAt(directory) ?? timeProvider.GetUtcNow());
+	}
+
+	/// <summary>
+	/// Makes the mirror's <c>origin</c> the URL the repository is configured at now.
+	/// </summary>
+	/// <remarks>
+	/// The clone records the URL it was made from as <c>remote.origin.url</c>, and a fetch of
+	/// <c>origin</c> goes there. After an upstream's base URL moves, fetching that remembered URL either
+	/// fails for good, because the credential is scoped to the new location, or succeeds against the old
+	/// location and serves its refs as current (#161). The remote is repointed rather than fetched by
+	/// URL, because fetching by URL bypasses the promisor remote and its <c>blob:none</c> filter, so the
+	/// fetch would download blobs.
+	/// </remarks>
+	/// <returns><see langword="null"/> when <c>origin</c> names the URL, otherwise why it could not be made to.</returns>
+	private async Task<string?> PointOriginAtAsync(string directory, Uri repositoryUrl, CancellationToken cancellationToken)
+	{
+		string url = repositoryUrl.AbsoluteUri;
+
+		GitResult current = await runner.RunAsync(
+			new GitInvocation
+			{
+				WorkingDirectory = directory,
+				Arguments = ["config", "--get", "remote.origin.url"],
+				Timeout = options.Value.ProbeTimeout,
+			},
+			cancellationToken).ConfigureAwait(false);
+
+		if (current.Succeeded && string.Equals(current.StandardOutput.Trim(), url, StringComparison.Ordinal))
+		{
+			return null;
+		}
+
+		GitResult repoint = await runner.RunAsync(
+			new GitInvocation
+			{
+				WorkingDirectory = directory,
+				Arguments = ["config", "remote.origin.url", url],
+				Timeout = options.Value.ProbeTimeout,
+			},
+			cancellationToken).ConfigureAwait(false);
+
+		return repoint.Succeeded ? null : $"Could not point the mirror at the configured URL: {repoint.Summary}";
 	}
 
 	/// <summary>
