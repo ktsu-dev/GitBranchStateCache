@@ -2,8 +2,8 @@
 
 namespace ktsu.GitBranchStateCache.Diffs;
 
+using System.Collections.Concurrent;
 using System.Diagnostics;
-using ktsu.GitBranchStateCache.Coalescing;
 using ktsu.GitBranchStateCache.Configuration;
 using ktsu.GitBranchStateCache.Observability;
 using Microsoft.Extensions.Options;
@@ -31,10 +31,19 @@ public sealed class DiffCache(
 	IOptions<GitBranchStateCacheOptions> options) : IDiffCache
 {
 	/// <summary>
-	/// Its own coalescer rather than the one the mirror fetcher uses, so a diff key and a repository
-	/// key cannot collide however either is spelled.
+	/// The computation in flight for each key, completed with the leader's outcome, or with
+	/// <see langword="null"/> when the leader was abandoned before it had one.
 	/// </summary>
-	private readonly SingleFlight _flights = new();
+	/// <remarks>
+	/// Its own coalescer rather than the <see cref="Coalescing.ISingleFlight"/> the mirror fetcher
+	/// uses, because a follower here has to know why the leader failed, not only that it did. That
+	/// ticket reports a bool, and a timeout reads the same as an abandoned leader through it, so every
+	/// follower of a diff that had just timed out ran the same diff again (#63). Keeping the
+	/// computations in a dictionary of its own also means a diff key and a repository key cannot
+	/// collide however either is spelled.
+	/// </remarks>
+	private readonly ConcurrentDictionary<string, TaskCompletionSource<DiffOutcome?>> _inFlight =
+		new(StringComparer.Ordinal);
 
 	private readonly Dictionary<string, LinkedListNode<Entry>> _entries = new(StringComparer.Ordinal);
 	private readonly LinkedList<Entry> _recency = new();
@@ -54,32 +63,83 @@ public sealed class DiffCache(
 			return DiffOutcome.Success(cached);
 		}
 
-		using IWorkTicket ticket = _flights.Acquire(cacheKey);
+		TaskCompletionSource<DiffOutcome?> mine = new(TaskCreationOptions.RunContinuationsAsynchronously);
+		TaskCompletionSource<DiffOutcome?> flight = _inFlight.GetOrAdd(cacheKey, mine);
 
-		if (!ticket.IsLeader)
+		if (!ReferenceEquals(flight, mine))
 		{
-			bool succeeded = await ticket
-				.WaitForLeaderAsync(options.Value.DiffTimeout, cancellationToken)
-				.ConfigureAwait(false);
-
-			if (succeeded && TryRead(cacheKey) is IReadOnlyList<DiffEntry> published)
-			{
-				metrics.RecordDiffCacheHit(upstream);
-				return DiffOutcome.Success(published);
-			}
-
-			// The leader failed or stalled. Computing it here as well is the correct fallback: a
-			// follower that gives up would report a branch as failed that nothing has actually tried
-			// to answer for it.
-			return await ComputeAsync(cacheKey, upstream, directory, key, cancellationToken)
+			return await FollowAsync(flight, cacheKey, upstream, directory, key, cancellationToken)
 				.ConfigureAwait(false);
 		}
 
-		DiffOutcome outcome = await ComputeAsync(cacheKey, upstream, directory, key, cancellationToken)
-			.ConfigureAwait(false);
+		try
+		{
+			DiffOutcome outcome = await ComputeAsync(cacheKey, upstream, directory, key, cancellationToken)
+				.ConfigureAwait(false);
 
-		ticket.Complete(outcome.Succeeded);
-		return outcome;
+			mine.TrySetResult(outcome);
+			return outcome;
+		}
+		finally
+		{
+			// A leader that never produced an outcome, because it was cancelled or threw, releases its
+			// followers as abandoned rather than leaving them waiting for work that is no longer
+			// happening. Only this flight's entry is removed, so a newer one for the key is untouched.
+			mine.TrySetResult(null);
+			_inFlight.TryRemove(new KeyValuePair<string, TaskCompletionSource<DiffOutcome?>>(cacheKey, mine));
+		}
+	}
+
+	/// <summary>
+	/// Waits for the leader of a computation and answers from what it found.
+	/// </summary>
+	/// <remarks>
+	/// A leader that timed out has just shown that this exact diff does not fit the budget, so its
+	/// followers report the timeout rather than each starting the same <c>git diff-tree</c> again.
+	/// Recomputing there multiplied the load by the number of clients asking, and every one of them
+	/// still timed out, after twice the budget. This is the decision the mirror fetcher already makes
+	/// for a clone that did not finish.
+	/// <para>
+	/// Any other failure, a leader that was abandoned, and a leader that did not finish within the
+	/// budget are still computed here. A follower that gave up in those cases would report a branch as
+	/// failed that nothing had actually finished trying to answer for it.
+	/// </para>
+	/// </remarks>
+	private async Task<DiffOutcome> FollowAsync(
+		TaskCompletionSource<DiffOutcome?> flight,
+		string cacheKey,
+		string upstream,
+		string directory,
+		DiffKey key,
+		CancellationToken cancellationToken)
+	{
+		DiffOutcome? leader;
+
+		try
+		{
+			leader = await flight.Task
+				.WaitAsync(options.Value.DiffTimeout, cancellationToken)
+				.ConfigureAwait(false);
+		}
+		catch (TimeoutException)
+		{
+			leader = null;
+		}
+
+		if (leader is { Succeeded: true })
+		{
+			metrics.RecordDiffCacheHit(upstream);
+			return DiffOutcome.Success(TryRead(cacheKey) ?? leader.Entries!);
+		}
+
+		if (leader is { TimedOut: true })
+		{
+			metrics.RecordDiffFailure(upstream);
+			return leader;
+		}
+
+		return await ComputeAsync(cacheKey, upstream, directory, key, cancellationToken)
+			.ConfigureAwait(false);
 	}
 
 	private async Task<DiffOutcome> ComputeAsync(

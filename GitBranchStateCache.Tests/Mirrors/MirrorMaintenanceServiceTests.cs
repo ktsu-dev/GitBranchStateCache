@@ -99,6 +99,7 @@ public class MirrorMaintenanceServiceTests
 		store.TryResolve(new MirrorKey("github", repositoryPath), out string? directory);
 		fileSystem.Directory.CreateDirectory(fileSystem.Path.Combine(directory!, "objects"));
 		fileSystem.File.WriteAllText(fileSystem.Path.Combine(directory!, "objects", "pack"), "some bytes");
+		fileSystem.File.WriteAllText(fileSystem.Path.Combine(directory!, "HEAD"), "ref: refs/heads/main\n");
 		return directory!;
 	}
 
@@ -206,8 +207,8 @@ public class MirrorMaintenanceServiceTests
 
 		service.Sweep();
 
-		// Checked while the fetch is still blocked. A later check would not see the reap: writing the
-		// fetch marker recreates the directory, so the mirror comes back empty rather than missing.
+		// Checked while the fetch is still blocked, so what is seen is the sweep's doing and not
+		// anything the fetch does once it finishes.
 		bool survived = fileSystem.File.Exists(fileSystem.Path.Combine(directory, "objects", "pack"));
 
 		fetchMayFinish.TrySetResult();

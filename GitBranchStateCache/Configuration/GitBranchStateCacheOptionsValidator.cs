@@ -2,6 +2,7 @@
 
 namespace ktsu.GitBranchStateCache.Configuration;
 
+using ktsu.GitBranchStateCache.Mirrors;
 using ktsu.GitBranchStateCache.Upstreams;
 using Microsoft.Extensions.Options;
 
@@ -54,6 +55,15 @@ public sealed class GitBranchStateCacheOptionsValidator : IValidateOptions<GitBr
 					$"{GitBranchStateCacheOptions.SectionName}:Upstreams:{key}:BaseUrl must be an absolute http or https URL, but was '{upstream.BaseUrl}'.");
 			}
 
+			// Request routing lowercases the key before the mirror store sees it, so it is checked that way.
+			if (!MirrorStore.IsSafeSegment(key.ToLowerInvariant()))
+			{
+				failures.Add(
+					$"{GitBranchStateCacheOptions.SectionName}:Upstreams:{key} is not a usable upstream key: it becomes a directory "
+					+ "name under MirrorRoot, so it may contain only ASCII letters, digits, '.', '_' and '-', "
+					+ "and may not start with '.' or '-'.");
+			}
+
 			ValidateRepositories(key, upstream, failures);
 		}
 	}
@@ -86,7 +96,45 @@ public sealed class GitBranchStateCacheOptionsValidator : IValidateOptions<GitBr
 			{
 				failures.Add($"{setting}[{index}] {failure}, but was '{upstream.Repositories[index]}'.");
 			}
+			else if (FirstSegmentNoMirrorCanHave(upstream.Repositories[index]) is string segment)
+			{
+				failures.Add(
+					$"{setting}[{index}] names the path segment '{segment}', which this service cannot lay out as a mirror "
+					+ "directory, so every request for a repository it matches would be refused. A segment may contain only "
+					+ $"ASCII letters, digits, '.', '_' and '-', and may not start with '.' or '-'. The pattern was '{upstream.Repositories[index]}'.");
+			}
 		}
+	}
+
+	/// <summary>
+	/// Finds the first segment of an allow-list pattern that no repository path it matches could be
+	/// mirrored under.
+	/// </summary>
+	/// <remarks>
+	/// The mirror store refuses any path segment outside a small character set, which keeps every
+	/// mirror readable on the volume and keeps traversal out of the filesystem. Without this check a
+	/// pattern such as <c>My Project/_git/game</c>, which an Azure DevOps project name produces,
+	/// passed startup validation, and then every request for it was answered 404. A literal segment is
+	/// checked as it stands. A wildcard segment is checked for its literal characters only, since every
+	/// segment it matches contains them.
+	/// </remarks>
+	/// <param name="pattern">The allow-list pattern, already accepted by <see cref="RepositoryPattern.TryParse(string?, out RepositoryPattern?, out string?)"/>.</param>
+	/// <returns>The offending segment, or <see langword="null"/> when every segment can be laid out.</returns>
+	private static string? FirstSegmentNoMirrorCanHave(string pattern)
+	{
+		foreach (string segment in pattern.Trim('/').Split('/'))
+		{
+			bool usable = segment.Contains('*', StringComparison.Ordinal)
+				? segment.All(character => character == '*' || MirrorStore.IsSafeSegmentCharacter(character))
+				: MirrorStore.IsSafeSegment(segment);
+
+			if (!usable)
+			{
+				return segment;
+			}
+		}
+
+		return null;
 	}
 
 	private static void ValidateMirror(GitBranchStateCacheOptions options, List<string> failures)

@@ -155,4 +155,33 @@ public class AdmissionEnforcementTests
 		Assert.AreEqual(HttpStatusCode.NotFound, response.StatusCode);
 		Assert.AreEqual(0, fixture.Git.CountOf("clone"));
 	}
+
+	[TestMethod]
+	public async Task AnAllowedRepositoryPathThatCannotBeLaidOutOnDisk_IsLogged()
+	{
+		// The refusal is deliberate, but it used to be silent: the operator saw only clients' 404s
+		// and nothing in the log explaining them (#62).
+		List<string> messages = [];
+		await using ServiceFixture fixture = await ServiceFixture.StartAsync(
+			new Dictionary<string, string?>
+			{
+				["GitBranchStateCache:Upstreams:github:Repositories:0"] = "studio/**",
+			},
+			messages);
+
+		using HttpResponseMessage response = await fixture.Client.SendAsync(
+			Request("/v1/github/studio/My%20Project/_git/game/state"));
+
+		Assert.AreEqual(HttpStatusCode.NotFound, response.StatusCode);
+		Assert.AreEqual(0, fixture.Git.CountOf("clone"));
+
+		lock (messages)
+		{
+			Assert.IsTrue(
+				messages.Any(message =>
+					message.Contains("studio/My Project/_git/game", StringComparison.Ordinal)
+					&& message.Contains("cannot be laid out as a mirror directory", StringComparison.Ordinal)),
+				"Expected a log entry naming the refused repository. Logged:\n" + string.Join("\n", messages));
+		}
+	}
 }
