@@ -42,6 +42,15 @@ public class RepositoryIdentityTests
 	/// <summary>The same repository as a client whose remote has no trailing <c>.git</c> spells it.</summary>
 	private const string SuffixlessSpelling = "/v1/github/studio/game/state";
 
+	/// <summary>
+	/// <c>studio/backend.git</c> spelled with U+212A KELVIN SIGN for its <c>k</c>, which invariant case
+	/// folding maps onto the ASCII letter.
+	/// </summary>
+	private const string KelvinSpelling = "/v1/github/studio/bac%E2%84%AAend.git/state";
+
+	/// <summary>The repository the Kelvin spelling folds onto, as a client with the real name spells it.</summary>
+	private const string BackendSpelling = "/v1/github/studio/backend.git/state";
+
 	/// <summary>An allow-list wide enough to admit the repository with and without its <c>.git</c>.</summary>
 	private static readonly Dictionary<string, string?> WildcardAllowList = new(StringComparer.Ordinal)
 	{
@@ -264,5 +273,48 @@ public class RepositoryIdentityTests
 			.Where(invocation => invocation.Arguments.Contains("clone"))
 			.SelectMany(invocation => invocation.Arguments)
 			.Any(argument => argument.EndsWith("/studio/game.git", StringComparison.Ordinal)));
+	}
+
+	[TestMethod]
+	public async Task ANonAsciiLetterThatFoldsOntoAnAllowedName_IsRefusedWithoutContactingTheForge()
+	{
+		// An exact entry for studio/backend.git. The Kelvin spelling lowercases to it and matches it case
+		// insensitively, but the forge would be asked about the Kelvin spelling, which it may treat as a
+		// different repository (#128).
+		await using ServiceFixture fixture = await ServiceFixture.StartAsync(new(StringComparer.Ordinal)
+		{
+			["GitBranchStateCache:Upstreams:github:Repositories:0"] = "studio/backend.git",
+		});
+		Seed(fixture.Git);
+
+		using HttpResponseMessage response = await fixture.Client.SendAsync(Request(KelvinSpelling));
+
+		Assert.AreEqual(HttpStatusCode.NotFound, response.StatusCode);
+		Assert.AreEqual(0, fixture.Git.CountOf("ls-remote"));
+		Assert.AreEqual(0, fixture.Git.CountOf("clone"));
+	}
+
+	[TestMethod]
+	public async Task ANonAsciiLetterThatFoldsOntoAWildcardMatch_NeverSharesTheRealRepositorysMirrorOrAdmission()
+	{
+		// A wildcard admits any name under studio/, so the refusal has to come from the spelling, not from
+		// the allow-list. Afterwards the real repository is cloned and probed on its own account.
+		await using ServiceFixture fixture = await ServiceFixture.StartAsync(WildcardAllowList);
+		Seed(fixture.Git);
+
+		using HttpResponseMessage kelvin = await fixture.Client.SendAsync(Request(KelvinSpelling));
+
+		Assert.AreEqual(HttpStatusCode.NotFound, kelvin.StatusCode);
+		Assert.AreEqual(0, fixture.Git.CountOf("ls-remote"));
+		Assert.AreEqual(0, fixture.Git.CountOf("clone"));
+
+		using HttpResponseMessage backend = await fixture.Client.SendAsync(Request(BackendSpelling));
+
+		Assert.AreEqual(HttpStatusCode.OK, backend.StatusCode);
+		Assert.AreEqual(1, fixture.Git.CountOf("ls-remote"));
+		Assert.AreEqual(1, fixture.Git.CountOf("clone"));
+		Assert.IsFalse(
+			fixture.Git.Invocations.Any(invocation => invocation.Arguments.Any(argument => argument.Contains("%E2%84%AA", StringComparison.OrdinalIgnoreCase))),
+			"git was run against the Kelvin spelling");
 	}
 }

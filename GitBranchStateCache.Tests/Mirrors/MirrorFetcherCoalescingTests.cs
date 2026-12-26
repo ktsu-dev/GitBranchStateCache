@@ -193,6 +193,8 @@ public class MirrorFetcherCoalescingTests
 			{
 				if (invocation.Arguments[0] == "clone")
 				{
+					// A clone MirrorStore.IsUsable accepts, so the second call reaches the repoint rather
+					// than cloning again over a directory it takes for a broken mirror.
 					fileSystem.Directory.CreateDirectory(fileSystem.Path.Combine(invocation.Arguments[^1], "objects"));
 					return fileSystem.File.WriteAllTextAsync(fileSystem.Path.Combine(invocation.Arguments[^1], "HEAD"), "ref: refs/heads/main\n", TestContext.CancellationTokenSource.Token);
 				}
