@@ -21,6 +21,16 @@ spec:
     spec:
       securityContext:
         runAsNonRoot: true
+        # The image runs as $APP_UID, which the aspnet base sets to 1654. The Dockerfile chowns the
+        # mirror root to that user, but the volume mounted over it does not inherit that: a freshly
+        # formatted block-storage volume (EBS, PD, Azure Disk) is root-owned 0755. Without fsGroup the
+        # mirror startup check cannot write and the pod crash-loops. kind and minikube hand out
+        # world-writable directories and never show it.
+        runAsUser: 1654
+        runAsGroup: 1654
+        fsGroup: 1654
+        # Re-own the volume only when its root is wrong, not every mirror file on every start.
+        fsGroupChangePolicy: OnRootMismatch
         seccompProfile:
           type: RuntimeDefault
       containers:
