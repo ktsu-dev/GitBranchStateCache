@@ -1,6 +1,6 @@
-## v1.1.7-pre.1 (prerelease)
+## v1.1.7 (patch)
 
 Changes since v1.1.6:
 
-- Bump the ktsu group with 2 updates (dependabot[bot])
+- Set fsGroup on the k8s StatefulSet so block-storage volumes are writable (Claude)
 
