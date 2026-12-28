@@ -1,11 +1,7 @@
-## v1.1.8 (patch)
+## v1.1.9-pre.1 (prerelease)
 
-Changes since v1.1.7:
+Changes since v1.1.8:
 
-- Merge remote-tracking branch 'origin/main' into r166 (Claude)
-- Merge remote-tracking branch 'origin/main' into r168 (Claude)
-- Give the repoint test's fake clone a HEAD, so the mirror counts as usable [patch] (Claude)
-- Merge remote-tracking branch 'origin/main' into claude/gitbranchstatecache-128-non-ascii-path (Claude)
-- Refuse a repository path spelled with a non-ASCII character [patch] (Claude)
-- Count only bare repositories as mirrors that hold branch refs [patch] (Claude)
+- Bump Polyfill from 12.1.0 to 12.2.0 (dependabot[bot])
+- Bump the ktsu group with 4 updates (dependabot[bot])
 
